@@ -179,3 +179,14 @@ def test_publishing_settings_are_validated() -> None:
         with pytest.raises(ValueError, match=message):
             Settings(_env_file=None, **bad)  # type: ignore[arg-type]
     assert Settings(_env_file=None, publish_default_status="publish", publish_allow_direct_publish=True).publish_default_status == "publish"  # type: ignore[call-arg]  # fmt: skip
+
+
+def test_publish_days_are_checked_and_read_as_weekdays() -> None:
+    from tests.fakesite import make_settings
+
+    assert make_settings(publish_days="").publish_weekdays is None
+    s = make_settings(publish_days=" Mon, wednesday ,fri,mon")
+    assert s.publish_days == "mon,wed,fri"
+    assert s.publish_weekdays == frozenset({0, 2, 4})
+    with pytest.raises(ValidationError, match="PUBLISH_DAYS"):
+        make_settings(publish_days="mon,funday")

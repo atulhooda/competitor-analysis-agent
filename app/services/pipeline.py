@@ -426,6 +426,14 @@ class PipelineService:
             return 0
         return max(min(full - backlog, s.editorial_topics_per_run - created), 0)
 
+    def _off_day(self) -> str | None:
+        """Why today isn't one of PUBLISH_DAYS, or None when it is (or no days are set)."""
+        days = self._settings.publish_weekdays
+        today = local_day(self._now(), self._settings.scheduler_tz)
+        if days is None or today.weekday() in days:
+            return None
+        return f"{today:%A} isn't a publishing day (PUBLISH_DAYS={self._settings.publish_days}): nothing is proposed, written or published today"  # fmt: skip
+
     async def _editorial(self, ctx: JobContext) -> StageResult:
         """Top up the editorial backlog to a day's allowance. When the checks reject too many
         of Gemini's ideas, it asks again, up to EDITORIAL_ROUNDS calls. A retried stage
@@ -433,6 +441,8 @@ class PipelineService:
         limit = self._settings.max_editorial_articles_per_day
         if limit == 0:
             return StageResult(StageStatus.SKIPPED, {"limit": 0}, ["MAX_EDITORIAL_ARTICLES_PER_DAY=0: no editorial topics are proposed"])  # fmt: skip
+        if why := self._off_day():
+            return StageResult(StageStatus.SKIPPED, {"publish_day": False}, [why])
         async with self._sessions() as session:
             today = await daily_counts(session, self._settings, self._now())
         backlog = await self._s.editorial.backlog()
@@ -493,6 +503,8 @@ class PipelineService:
         if not progress.get("selected"):
             if not any(limits.values()):
                 return StageResult(StageStatus.SKIPPED, {"limit": 0, "editorial_limit": 0}, ["MAX_ARTICLES_GENERATED_PER_DAY=0 and MAX_EDITORIAL_ARTICLES_PER_DAY=0: no article is generated"])  # fmt: skip
+            if why := self._off_day():
+                return StageResult(StageStatus.SKIPPED, {"publish_day": False}, [why])
             if spent := await self._budget_spent():
                 return StageResult(StageStatus.SKIPPED_DUE_TO_BUDGET, {"limit": limits[OpportunityOrigin.COMPETITORS], "editorial_limit": limits[OpportunityOrigin.EDITORIAL]}, [spent])  # fmt: skip
             if not self._s.llm.configured:
@@ -706,6 +718,8 @@ class PipelineService:
         limit = settings.max_articles_per_day
         if limit == 0:
             return StageResult(StageStatus.SKIPPED, {"limit": 0}, ["MAX_ARTICLES_PER_DAY=0: nothing is published"])  # fmt: skip
+        if why := self._off_day():
+            return StageResult(StageStatus.SKIPPED, {"publish_day": False}, [why])
         if not self._s.cms.configured:
             return _failed(f"AUTOMATED_PUBLISHING_ENABLED=true but publishing isn't configured: {self._s.cms.configuration_hint}", ErrorKind.PERMANENT)  # fmt: skip
         target = self._publish_target()

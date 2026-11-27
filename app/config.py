@@ -71,6 +71,9 @@ def _clinic(directory: Path, clinic_id: str, load: Any) -> Any:
     return _CLINICS[key]
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -348,6 +351,11 @@ class Settings(BaseSettings):
     # allowances (a ceiling on attempts). Schedule the stages often (hourly): a run with
     # nothing due does nothing.
     publish_pacing: bool = False
+    # The days of the week the pipeline proposes topics, writes and publishes, e.g.
+    # "mon,wed,fri" (with MAX_ARTICLES_PER_DAY=1: three posts a week). Empty: every day. On any
+    # other day those stages do nothing, so nothing is spent; checks of work already written
+    # still run.
+    publish_days: str = ""
     max_concurrent_pipelines: int = Field(default=1, ge=1, le=4)
     job_stale_after_minutes: int = Field(default=60, ge=5, le=1_440)
     job_max_attempts: int = Field(default=3, ge=1, le=10)
@@ -417,6 +425,24 @@ class Settings(BaseSettings):
         if self.publish_cta_href and not self.publish_cta_href.startswith("/"):
             raise ValueError("PUBLISH_CTA_HREF must be a site-relative path such as /contact?intent=demo")  # fmt: skip
         return self
+
+    @field_validator("publish_days")
+    @classmethod
+    def _check_publish_days(cls, value: str) -> str:
+        days = [d.strip().lower()[:3] for d in value.split(",") if d.strip()]
+        unknown = [d for d in days if d not in WEEKDAYS]
+        if unknown:
+            raise ValueError(
+                f"PUBLISH_DAYS: unknown day(s) {', '.join(unknown)}; use mon,tue,wed,thu,fri,sat,sun"
+            )
+        return ",".join(dict.fromkeys(days))
+
+    @property
+    def publish_weekdays(self) -> frozenset[int] | None:
+        """PUBLISH_DAYS as weekday numbers (Monday 0), or None for every day."""
+        if not self.publish_days:
+            return None
+        return frozenset(WEEKDAYS.index(d) for d in self.publish_days.split(","))
 
     @field_validator("github_repo")
     @classmethod

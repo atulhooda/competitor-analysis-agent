@@ -102,3 +102,20 @@ async def test_an_article_a_check_blocks_at_publishing_is_replaced_the_same_day(
     rig.env.wall.now = AT_0040
     again = await rig.run(JobType.GENERATE_ARTICLES, **PACED)
     assert summary(again, "generate")["pace"] == {"due": 1, "published_today": 0, "on_the_way": 0, "wanted": 1}  # fmt: skip
+
+
+async def test_nothing_is_written_or_published_off_the_publishing_days(rig: Rig) -> None:
+    # PUBLISH_DAYS=mon,wed,fri with 1 a day is three posts a week; 13 Sep 2026 is a Sunday.
+    rig.distinct_slugs()
+    await spare_opportunities(rig, 1)
+    rig.env.wall.now = AT_0010
+    sunday = await slot(rig, publish_days="mon,wed,fri")
+    for job, name in ((JobType.GENERATE_ARTICLES, "generate"), (JobType.PUBLISH, "publish")):
+        assert stage(sunday[job], name) is StageStatus.SKIPPED
+        assert summary(sunday[job], name) == {"publish_day": False}
+        [why] = next(s.warnings for s in sunday[job].stages if s.stage.value == name)
+        assert "Sunday isn't a publishing day" in why
+    assert await rig.articles() == []
+    assert posts(rig) == 0
+    await slot(rig, publish_days="sun,wed")  # a publishing day: the post goes out
+    assert posts(rig) == 1
